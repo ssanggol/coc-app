@@ -284,9 +284,13 @@ function canView(it){
 }
 function addAccess(it,key){it.access=it.access||[];if(it.access.indexOf(key)<0)it.access.push(key)}
 function keyLabel(k){var p=k.split(':');return ((ROLES[p[0]]||{}).label||p[0])+' · '+p.slice(1).join(':')}
+function supUnlocked(){return !!approverOf(lsGet('coc.name.supervisor',''))}
+function visibleRoles(){return Object.keys(ROLES).filter(function(k){return k!=='supervisor'||supUnlocked()})}
 function renderTop(){
+  if(me==='supervisor'&&!supUnlocked()){me='police';lsSet('coc.role',me)}
   $('#whoLabel').textContent=role().org+' · '+myName();
-  $('#roleSeg').innerHTML=Object.keys(ROLES).map(function(k){
+  var vr=visibleRoles();$('#roleSeg').style.gridTemplateColumns='repeat('+vr.length+',minmax(0,1fr))';
+  $('#roleSeg').innerHTML=vr.map(function(k){
     return '<button type="button" data-role="'+k+'" aria-pressed="'+(k===me)+'">'+esc(ROLES[k].label)+'</button>';
   }).join('');
 }
@@ -505,10 +509,10 @@ async function supHome(){
   (waitRows.length?'<div class="list-h"><h2>결재 대기</h2><span class="pill warn">'+waitRows.length+'</span></div><div class="rows">'+waitRows.map(row).join('')+'</div>':'<div class="banner good"><span>결재할 증거물이 없습니다</span></div>')+
   (doneRows.length?'<details class="card"><summary style="cursor:pointer;font-weight:700">점검 완료 '+doneRows.length+'건</summary><div class="rows">'+doneRows.map(row).join('')+'</div></details>':'')+
   '<form class="btn-row" id="manualForm" style="grid-template-columns:1fr auto"><label for="codeInput" class="vh">QR·바코드 번호</label><input class="input mono" id="codeInput" maxlength="30" autocapitalize="characters" placeholder="QR·바코드 번호로 찾기"><button class="btn outline" type="submit">열기</button></form>'+
-  '<details class="card"><summary style="font-weight:700;cursor:pointer">시연 설정</summary><form id="nameForm" style="display:flex;flex-direction:column;gap:8px"><label for="myName" style="font-weight:700">내 이름 <span class="small" style="font-weight:400">(결재권자)</span></label><div style="display:grid;grid-template-columns:1fr auto;gap:8px"><input class="input" id="myName" value="'+esc(myName())+'"><button class="btn outline" type="submit">저장</button></div><span class="small">실제 운영에서는 폴리폰 계정과 소속으로 볼 수 있는 범위가 정해집니다 (팀장은 팀, 대장은 대 전체).</span></form><h2 style="margin:4px 0 0">결재권자 지정 명단</h2>'+apprList()+apprForm()+'</details>';
+  '<details class="card"><summary style="font-weight:700;cursor:pointer">시연 설정</summary><form id="nameForm" style="display:flex;flex-direction:column;gap:8px"><label for="myName" style="font-weight:700">내 이름 <span class="small" style="font-weight:400">(결재권자)</span></label><div style="display:grid;grid-template-columns:1fr auto;gap:8px"><input class="input" id="myName" value="'+esc(myName())+'"><button class="btn outline" type="submit">저장</button></div><span class="small">실제 운영에서는 폴리폰 계정과 소속으로 볼 수 있는 범위가 정해집니다 (팀장은 팀, 대장은 대 전체).</span></form><button class="btn" type="button" data-act="supExit">결재권자 화면 나가기 (로그아웃)</button></details>';
 }
-function apprList(){
-  return mem.approvers.length?'<div class="rows">'+mem.approvers.map(function(a,i){return '<div class="row"><span class="l"><b>'+esc(a.title)+' '+esc(a.name)+'</b><span class="small">'+esc(APPR_UNIT[a.title]||'')+' · 지정 '+esc(a.by)+' · '+esc(fmtTime(a.at))+'</span></span><button type="button" class="btn ghost" data-rmappr="'+i+'" style="min-height:40px">해제</button></div>'}).join('')+'</div>':'<p class="empty">지정된 결재권자가 없습니다.</p>';
+function apprList(withOpen){
+  return mem.approvers.length?'<div class="rows">'+mem.approvers.map(function(a,i){return '<div class="row"><span class="l"><b>'+esc(a.title)+' '+esc(a.name)+'</b><span class="small">'+esc(APPR_UNIT[a.title]||'')+' · 지정 '+esc(a.by)+' · '+esc(fmtTime(a.at))+'</span></span><span style="display:flex;gap:4px">'+(withOpen?'<button type="button" class="btn outline" data-asappr="'+i+'" style="min-height:40px;padding:0 10px">결재권자로 열기</button>':'')+'<button type="button" class="btn ghost" data-rmappr="'+i+'" style="min-height:40px;padding:0 10px">해제</button></span></div>'}).join('')+'</div>':'<p class="empty">지정된 결재권자가 없습니다.</p>';
 }
 function apprForm(){
   return '<form id="apprForm" style="display:grid;grid-template-columns:auto 1fr auto;gap:6px;align-items:center"><label for="apprTitle" class="vh">직책</label><select id="apprTitle" class="input" style="height:44px;font-size:14px;padding:0 8px"><option>팀장</option><option>대장</option></select><label for="apprName" class="vh">이름</label><input class="input" id="apprName" placeholder="결재권자 이름" value="'+esc(myName())+'"><button class="btn outline" type="submit">지정</button></form>';
@@ -575,6 +579,7 @@ VIEWS.home=async function(){
   '<details class="card"'+(demoOpen?' open':'')+'><summary style="font-weight:700;cursor:pointer">시연 설정 · 기록 관리</summary>'+
   '<form id="nameForm" style="display:flex;flex-direction:column;gap:8px"><label for="myName" style="font-weight:700">내 이름 <span class="small" style="font-weight:400">('+esc(role().label)+')</span></label><div style="display:grid;grid-template-columns:1fr auto;gap:8px"><input class="input" id="myName" value="'+esc(myName())+'"><button class="btn outline" type="submit">저장</button></div><span class="small">실제 운영에서는 폴리폰 계정 로그인으로 대체됩니다. 사건 담당자로 등록된 이름만 그 증거물을 볼 수 있습니다.</span></form>'+
   '<button class="btn" type="button" data-act="sheet">시연용 QR 스티커 보기</button>'+
+  '<h2 style="margin:4px 0 0">결재권자 (관리 부서 지정)</h2><p class="small" style="margin:0">실제 운영에서는 폴리폰 계정의 직위로 자동 결정되어, 일반 직원에게는 결재권자 메뉴가 보이지 않습니다. 시연에서는 아래 명단의 [결재권자로 열기]가 로그인을 대신합니다.</p>'+apprList(true)+apprForm()+
   '<h2 style="margin:4px 0 0">시연 순서</h2><ol class="small" style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px">'+
   '<li>다른 화면(PC 등)에 시연용 QR 스티커를 띄우거나 인쇄합니다.</li><li>지역경찰로 촬영 → 등록 → 내용물 → 봉인 사진 → 봉인 완료 → 인계.</li><li>위에서 신분을 바꾸고 같은 QR을 찍어 인수합니다. 할 일 목록에 다음 할 일이 표시됩니다.</li><li>압수물 관리로 인수하고 바로 입고 → 바코드를 찍어 QR과 일치 등록합니다.</li><li>압수물 관리자가 재봉인용 QR을 발급 → 과학수사가 개봉 후 그 QR로 재포장 → 재입고합니다.</li><li>형사(수사)는 송치·환부, 과학수사는 폐기로 연계를 닫습니다.</li><li>사건번호 연결, 연계확인서, 위변조 시험을 확인합니다.</li></ol>'+
   '<h2 style="margin:4px 0 0">이 폰의 기록</h2><p class="small" style="margin:0">기록은 이 폰 안에만 저장됩니다. 시연용 가짜 데이터만 쓰세요.</p>'+
@@ -999,7 +1004,7 @@ document.addEventListener('click',function(e){
   var t=e.target.closest('button,[data-open]');
   if(!t)return;
   var d=t.dataset;
-  if(d.role){me=d.role;lsSet('coc.role',me);toast(ROLES[me].label+'(으)로 바꿨습니다');if(view.name==='home'||view.name==='sheet')render();else go({name:'home'});return}
+  if(d.role){if(d.role==='supervisor'&&!supUnlocked())return;me=d.role;lsSet('coc.role',me);toast(ROLES[me].label+'(으)로 바꿨습니다');if(view.name==='home'||view.name==='sheet')render();else go({name:'home'});return}
   if(d.open){openCode(d.open);return}
   if(d.sheet){go({name:'sheet',start:+d.sheet});return}
   if(d.kind){view.kind=d.kind;render();return}
@@ -1030,11 +1035,13 @@ document.addEventListener('click',function(e){
     if(d.rmpack!==undefined){var ri=+d.rmpack;view.packs.splice(ri,1);var na={};Object.keys(view.assign).forEach(function(k){var a=view.assign[k];if(a<ri)na[k]=a;else if(a>ri)na[k]=a-1});view.assign=na}
     render();return;
   }
-  if(d.rmappr!==undefined){mem.approvers.splice(+d.rmappr,1);persist();toast('지정을 해제했습니다');render();return}
+  if(d.asappr!==undefined){var ap0=mem.approvers[+d.asappr];if(!ap0)return;lsSet('coc.name.supervisor',ap0.name);me='supervisor';lsSet('coc.role',me);toast(ap0.title+' '+ap0.name+' · 결재권자 화면');go({name:'home'});return}
+  if(d.rmappr!==undefined){var rm=mem.approvers.splice(+d.rmappr,1)[0];persist();if(rm&&lsGet('coc.name.supervisor','')===rm.name)lsSet('coc.name.supervisor','');toast('지정을 해제했습니다');go({name:'home'});return}
   if(d.rv){var rn=$('#rvNote');if(rn)view.rvNote=rn.value;view.rv=d.rv;render();return}
   var act=d.act;if(!act)return;
   var A={
     home:function(){go({name:'home'})},
+    supExit:function(){lsSet('coc.name.supervisor','');me='police';lsSet('coc.role',me);toast('결재권자 화면에서 나왔습니다');go({name:'home'})},
     sheet:function(){go({name:'sheet',start:501})},
     back:function(){go(view.from||{name:'detail',code:view.code})},
     newsite:function(){view.newSite=true;render()},
@@ -1236,7 +1243,7 @@ document.addEventListener('submit',function(e){
   })()}
   if(e.target.id==='corrAdd'){keepCorr();var cn=$('#corrName').value.trim();if(!cn)return;var ex=view.rows.filter(function(r){return r.name===cn})[0];if(ex)ex.qty++;else view.rows.push({name:cn,qty:1,nature:[]});render()}
   if(e.target.id==='apprForm'){var an=$('#apprName').value.trim().replace(/:/g,''),at=$('#apprTitle').value;if(!an){toast('이름을 입력하세요');return}if(approverOf(an)){toast('이미 지정된 사람입니다');return}mem.approvers.push({name:an,title:at,by:role().label+' '+myName(),at:new Date().toISOString()});persist();toast(at+' '+an+' 결재권자로 지정했습니다');render();return}
-  if(e.target.id==='nameForm'){var nm=$('#myName').value.trim().replace(/:/g,'');if(!nm){toast('이름을 입력하세요');return}lsSet('coc.name.'+me,nm);toast('이름을 저장했습니다');render()}
+  if(e.target.id==='nameForm'){var nm=$('#myName').value.trim().replace(/:/g,'');if(!nm){toast('이름을 입력하세요');return}if(me==='supervisor'&&!approverOf(nm)){toast('결재권자 명단에 없는 이름입니다');return}lsSet('coc.name.'+me,nm);toast('이름을 저장했습니다');render()}
   if(e.target.id==='accessForm'){guard(async function(){
     var nm=$('#accName').value.trim().replace(/:/g,''),rl=$('#accRole').value;if(!nm){toast('이름을 입력하세요');return}
     var it=await store.getItem(view.code),key=rl+':'+nm;
