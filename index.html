@@ -441,6 +441,22 @@ function backBtn(label){return '<button class="btn ghost" data-act="home" type="
 function statusPill(it){var s=STATUS[it.status]||['',''];return '<span class="pill '+s[1]+'">'+esc(s[0])+'</span>'}
 function kindLabel(it){return it.kind==='bundle'?'묶음':'봉투'}
 function contentsLine(c){if(!c||!c.length)return '내용물 없음';return c.map(function(r){return r.name+' '+r.qty}).join(', ')}
+/* 봉인 사진 안내: 성격·품목·역할에 따라 무엇을 찍을지 */
+function sealGuide(rows){
+  rows=rows||[];
+  var lab=rows.some(function(r){return (r.nature||[]).indexOf('감정')>=0});
+  var cash=rows.some(function(r){return r.name==='현금'}),chk=rows.some(function(r){return /수표/.test(r.name)});
+  if(lab)return {label:'봉인 외관 사진',hint:'감정물은 열면 오염될 수 있어, 봉투에 담아 봉인한 뒤 봉인 부위와 QR이 보이게 찍습니다.'};
+  if(cash)return {label:'현금 권종별 사진',hint:'권종별로 나눠 펼쳐 놓고 한 장에 담으세요.'};
+  if(chk)return {label:'수표 일련번호 사진',hint:'일련번호가 읽히게 펼쳐서 찍으세요.'};
+  if(me==='police')return {label:'압수물 전체 사진',hint:'압수물을 모두 펼쳐 한 번에 찍고 한 봉투에 담으면 됩니다. 같은 현장의 다른 봉투는 이 사진을 다시 쓸 수 있습니다.'};
+  return {label:'봉인 전 내용물 사진',hint:'봉투에 넣기 전 내용물이 모두 보이게 한 장 찍습니다.'};
+}
+async function sitePhoto(it){
+  var all=await store.listItems(),best=null;
+  all.forEach(function(o){if(o.code===it.code||o.site!==it.site)return;(o.photos||[]).forEach(function(ph){if(/^봉인 전/.test(ph.label)&&(!best||ph.at>best.ph.at))best={ph:ph,code:o.code}})});
+  return best?{hash:best.ph.hash,thumb:best.ph.thumb,shared:best.code}:null;
+}
 function levelFor(c){
   var hasLab=(c||[]).some(function(r){return (r.nature||[]).indexOf('감정')>=0});
   var hasConf=(c||[]).some(function(r){return (r.nature||[]).indexOf('몰수')>=0});
@@ -626,6 +642,7 @@ VIEWS.register=async function(v){
 VIEWS.contents=async function(v){
   var it=v.item||(v.item=await store.getItem(v.code));
   v.rows=v.rows||clone(it.contents||[]);
+  if(v.reuse===undefined)v.reuse=me==='police'?await sitePhoto(it):null;
   var n=totalQty(v.rows);
   var rows=v.rows.length?'<div class="rows">'+v.rows.map(function(r,i){
     var nat=r.nature||[];
@@ -638,8 +655,9 @@ VIEWS.contents=async function(v){
   '<div class="chips">'+PRESETS.map(function(p){return '<button type="button" class="chip" data-add="'+esc(p)+'">'+esc(p)+'</button>'}).join('')+'</div>'+
   '<form class="btn-row" id="customForm" style="grid-template-columns:1fr auto"><label for="customName" class="vh">직접 입력</label><input class="input" id="customName" placeholder="직접 입력"><button class="btn" type="submit">추가</button></form>'+
   rows+
-  '<label class="photo" for="photoFile" data-photo="seal">'+(v.photo?'<img class="thumb" alt="봉인 전 사진" src="'+v.photo.thumb+'">':'<span class="thumb">사진</span>')+
-  '<span style="display:flex;flex-direction:column;gap:2px"><b>봉인 전 내용물 사진</b><span class="small" style="color:'+(v.photo?'var(--good)':'var(--warn)')+'">'+(v.photo?'촬영됨 · 해시 '+v.photo.hash.slice(0,12):'필수 · 눌러서 촬영')+'</span></span></label>'+
+  (function(){var g=sealGuide(v.rows);return '<label class="photo" for="photoFile" data-photo="seal">'+(v.photo?'<img class="thumb" alt="'+esc(g.label)+'" src="'+v.photo.thumb+'">':'<span class="thumb">사진</span>')+
+  '<span style="display:flex;flex-direction:column;gap:2px"><b>'+esc(g.label)+'</b><span class="small" style="color:'+(v.photo?'var(--good)':'var(--warn)')+'">'+(v.photo?(v.photo.shared?'같은 현장 사진 사용 (봉투 '+esc(v.photo.shared)+') · 해시 ':'촬영됨 · 해시 ')+v.photo.hash.slice(0,12):'필수 · 눌러서 촬영')+'</span><span class="small">'+esc(g.hint)+'</span></span></label>'})()+
+  (v.reuse&&!v.photo?'<button class="btn outline" type="button" data-act="useSitePhoto">같은 현장 사진 다시 쓰기 (봉투 '+esc(v.reuse.shared)+'에서 찍은 사진)</button>':'')+
   '<button class="btn primary" type="button" data-act="doSeal"'+(n&&v.photo?'':' disabled')+'>봉인 완료 · '+n+'점</button>'+backBtn('나중에 하기');
 };
 
@@ -741,7 +759,7 @@ VIEWS.receive=async function(v){
   var listOk=seal&&seal.data.contentsHash===nowHash;
   var lv=levelFor(it.contents);
   var damaged=it.status==='damaged'||!!it.opened||!!it.damage;
-  var canGo=ver.ok&&(!damaged||v.ack);
+  var canGo=ver.ok&&(!damaged||(v.ack&&v.photo));
   return '<p class="eyebrow">넘겨받는 '+esc(kindLabel(it))+'</p><h1><span class="mono">'+esc(it.code)+'</span> 인수</h1>'+
   '<div class="card" style="flex-direction:row;justify-content:space-between;align-items:center;gap:8px"><span style="display:flex;flex-direction:column"><span class="small">인계자</span><b>'+esc(ho?ho.actor.label:'')+'</b><span class="small">'+esc(ho?ho.actor.org:'')+'</span></span><span aria-hidden="true">→</span><span style="display:flex;flex-direction:column;text-align:right"><span class="small">인수자</span><b>'+esc(role().label)+' (나)</b></span></div>'+
   '<div class="rows">'+
@@ -751,7 +769,7 @@ VIEWS.receive=async function(v){
   '<div class="row"><span>무결성</span><b style="color:'+(ver.ok?'var(--good)':'var(--bad)')+'">'+(ver.ok?'확인됨 · '+ver.count+'건':'불일치')+'</b></div></div>'+
   '<div class="card"><span class="small">확인 수준</span><b>'+esc(lv.name)+'</b><span class="small">'+esc(lv.why)+'</span></div>'+
   (function(){var lp=lastPhoto(it),li=(it.photos||[]).length-1;return '<div class="card"><span class="small">직전 사진과 실물을 대조하세요'+(lp?' · '+esc(lp.label):'')+'</span>'+(lp?(li>=0?'<button type="button" data-pview="'+li+'" style="border:0;padding:0;background:none"><img alt="직전 사진" src="'+lp.thumb+'" style="width:100%;max-height:240px;object-fit:contain;border-radius:8px;background:var(--bg)"></button><span class="small">눌러서 원본 크게 보기</span>':'<img alt="직전 사진" src="'+lp.thumb+'" style="width:100%;max-height:240px;object-fit:contain;border-radius:8px">'):'<span class="thumb">사진 없음</span>')+'<span class="small">내용물: '+esc(contentsLine(it.contents))+'</span></div>'})()+
-  photoBlock(v,'받은 상태 사진',false)+
+  photoBlock(v,damaged?'받은 상태 사진 (봉인 이상이라 필수)':'받은 상태 사진',damaged)+
   (damaged?'<label class="banner bad" style="cursor:pointer"><input type="checkbox" id="ackDamage"'+(v.ack?' checked':'')+' style="width:22px;height:22px;margin:0;flex-shrink:0"><span>'+(it.opened?'개봉된 상태('+esc(it.opened?it.opened.reason:'')+')임':'봉인 이상('+esc(it.damage?it.damage.type:'')+')')+'을 확인했습니다</span></label>':'')+
   '<button class="btn primary" type="button" data-act="doReceive"'+(canGo?'':' disabled')+'>인수 확인</button>'+
   (it.opened||it.damage?'<button class="btn outline" type="button" data-act="doReceiveRepack"'+(canGo?'':' disabled')+'>인수하고 바로 재포장'+(me==='storage'?' (새 바코드)':' (새 QR)')+'</button>':'')+
@@ -769,8 +787,8 @@ VIEWS.intake=async function(v){
   '<label class="btn outline" for="barcodeFile">바코드 사진으로 찍기</label>'+
   '<div class="field"><label for="intakeCode">바코드 번호</label><input class="input mono" id="intakeCode" maxlength="30" autocapitalize="characters" placeholder="사진 판독 또는 직접 입력" value="'+esc(v.intakeCode||'')+'">'+
   (v.byPhoto?'<span class="small" style="color:var(--good)">사진에서 읽은 번호입니다. 실물 바코드 아래 숫자와 같은지 확인하세요.</span>':'')+'</div>'+
-  photoBlock(v,'바코드를 붙인 상태 사진',true)+
-  '<button class="btn primary" type="button" data-act="doIntake"'+(v.photo?'':' disabled')+'>QR ↔ 바코드 일치 등록</button>'+
+  photoBlock(v,'바코드를 붙인 상태 사진',false)+
+  '<button class="btn primary" type="button" data-act="doIntake">QR ↔ 바코드 일치 등록</button>'+
   '<button class="btn ghost" type="button" data-act="back">취소</button>';
 };
 VIEWS.openpkg=async function(v){
@@ -779,8 +797,8 @@ VIEWS.openpkg=async function(v){
   return '<p class="eyebrow">'+esc(kindLabel(it))+' <span class="mono">'+esc(it.code)+'</span></p><h1>개봉 기록</h1>'+
   '<div class="chips">'+['감식','내용 확인','기타'].map(function(r){return '<button type="button" class="chip" data-reason="'+r+'" aria-pressed="'+(v.reason===r)+'">'+r+'</button>'}).join('')+'</div>'+
   '<p class="small" style="margin:0">개봉하면 봉투는 \'개봉됨\'으로 표시되고, 압수물 관리자가 새 포장·바코드로 재포장해야 다시 봉인됩니다. 개봉자와 시각은 자동 기록됩니다.</p>'+
-  photoBlock(v,'개봉 전 봉인 상태 사진',true)+
-  '<button class="btn warn" type="button" data-act="doOpen"'+(v.photo?'':' disabled')+'>개봉 기록하기</button><button class="btn ghost" type="button" data-act="back">취소</button>';
+  photoBlock(v,'개봉 전 봉인 상태 사진',false)+
+  '<button class="btn warn" type="button" data-act="doOpen">개봉 기록하기</button><button class="btn ghost" type="button" data-act="back">취소</button>';
 };
 
 /* ---------- 재봉인용 QR 발급 (압수물 관리자) ---------- */
@@ -874,10 +892,10 @@ VIEWS.dispose=async function(v){
       '<div class="field"><label for="dRef">폐기 방법 <span class="small" style="font-weight:400">(있으면)</span></label><input class="input" id="dRef" value="'+esc(v.dRef||'')+'"></div>';
   }
   var plabel={'송치':'송부 시 봉인 상태 사진','환부':'환부(수령) 확인 사진','폐기':'폐기 사진'}[v.kind];
-  var ok=v.photo&&(v.kind!=='환부'||(v.order&&(v.dName||'').trim()));
+  var ok=(v.kind!=='환부'||(v.order&&(v.dName||'').trim()));
   return '<p class="eyebrow">'+esc(kindLabel(it))+' <span class="mono">'+esc(it.code)+'</span> · '+esc(contentsLine(it.contents))+'</p><h1>최종 처분</h1>'+
   (opts.length>1?'<div class="btn-row">'+opts.map(function(k){return '<button type="button" class="chip" data-dkind="'+k+'" aria-pressed="'+(v.kind===k)+'">'+k+'</button>'}).join('')+'</div>':'')+
-  f+photoBlock(v,plabel,true)+
+  f+photoBlock(v,plabel,false)+
   '<div class="banner warn">처분하면 이 봉투의 연계 기록이 끝나고 더 이상 인계할 수 없습니다.</div>'+
   '<button class="btn primary" type="button" data-act="doDispose"'+(ok?'':' disabled')+'>'+esc(v.kind)+'(으)로 연계 종결</button>'+
   '<button class="btn ghost" type="button" data-act="back">취소</button>';
@@ -1041,6 +1059,7 @@ document.addEventListener('click',function(e){
   var act=d.act;if(!act)return;
   var A={
     home:function(){go({name:'home'})},
+    useSitePhoto:function(){if(view.reuse){view.photo={hash:view.reuse.hash,thumb:view.reuse.thumb,shared:view.reuse.shared};toast('같은 현장 사진을 씁니다');render()}},
     supExit:function(){lsSet('coc.name.supervisor','');me='police';lsSet('coc.role',me);toast('결재권자 화면에서 나왔습니다');go({name:'home'})},
     sheet:function(){go({name:'sheet',start:501})},
     back:function(){go(view.from||{name:'detail',code:view.code})},
@@ -1085,7 +1104,7 @@ document.addEventListener('click',function(e){
     })},
     doDispose:function(){guard(async function(){
       keepDispose();
-      var v=view,it=await store.getItem(v.code),data={kind:v.kind,photoHash:v.photo.hash},sum;
+      var v=view,it=await store.getItem(v.code),data={kind:v.kind,photoHash:v.photo?v.photo.hash:''},sum;
       var ref=(v.dRef||'').trim();
       if(v.kind==='송치'){var to=(v.dTo||'').trim()||'공소청';data.to=to;data.ref=ref;sum='송치 · '+to+' 송부'+(ref?' · '+ref:'');}
       else if(v.kind==='환부'){var nm=(v.dName||'').trim();if(!nm||!v.order){toast('수령인 이름과 검사 의견 확인이 필요합니다');return}
@@ -1106,7 +1125,7 @@ document.addEventListener('click',function(e){
     })},
     doOpen:function(){guard(async function(){
       var v=view,it=await store.getItem(v.code);
-      await appendEvent(v.code,'open',{reason:v.reason,photoHash:v.photo.hash});
+      await appendEvent(v.code,'open',{reason:v.reason,photoHash:v.photo?v.photo.hash:''});
       it.status='opened';it.opened={reason:v.reason};addPhoto(it,'개봉 전',v.photo);await store.putItem(it);
       toast('개봉을 기록했습니다');go({name:'detail',code:v.code});
     })},
@@ -1123,7 +1142,7 @@ document.addEventListener('click',function(e){
       if(!bc){toast('바코드 번호를 4자리 이상 넣으세요');return}
       if(bc===v.code||await store.getItem(bc)||await store.getAlias(bc)){toast('이미 쓰인 번호입니다: '+bc);return}
       var it=await store.getItem(v.code);
-      await appendEvent(v.code,'intake',{barcode:bc,byPhoto:!!v.byPhoto&&v.intakeCode===bc,photoHash:v.photo.hash});
+      await appendEvent(v.code,'intake',{barcode:bc,byPhoto:!!v.byPhoto&&v.intakeCode===bc,photoHash:v.photo?v.photo.hash:''});
       it.barcode=bc;addPhoto(it,'입고 · 바코드 부착',v.photo);await store.putItem(it);await store.setAlias(bc,it.code);
       toast('입고했습니다 · QR '+it.code+' ↔ 바코드 '+bc);go({name:'detail',code:v.code});
     })},
@@ -1175,8 +1194,9 @@ document.addEventListener('click',function(e){
       var v=view,it=await store.getItem(v.code);
       var contents=v.rows.map(function(r){return {name:r.name,qty:r.qty,nature:(r.nature||[]).slice()}});
       var ch=await sha256Text(JSON.stringify(contents));
-      await appendEvent(v.code,'seal',{contents:contents,contentsHash:ch,photoHash:v.photo.hash});
-      it.contents=contents;it.status='sealed';it.sealThumb=v.photo.thumb;addPhoto(it,'봉인 전',v.photo);
+      var sd={contents:contents,contentsHash:ch,photoHash:v.photo.hash,photoKind:sealGuide(contents).label};if(v.photo.shared)sd.photoSharedFrom=v.photo.shared;
+      await appendEvent(v.code,'seal',sd);
+      it.contents=contents;it.status='sealed';it.sealThumb=v.photo.thumb;addPhoto(it,'봉인 전'+(v.photo.shared?' (같은 현장 사진 · 봉투 '+v.photo.shared+')':''),v.photo);
       await store.putItem(it);
       toast('봉인했습니다 · '+totalQty(contents)+'점');
       go({name:'detail',code:v.code});
@@ -1265,7 +1285,7 @@ document.addEventListener('submit',function(e){
   if(e.target.id==='customForm'){var n=$('#customName').value.trim();if(!n)return;var rs=view.rows,f=rs.filter(function(r){return r.name===n})[0];if(f)f.qty++;else rs.push({name:n,qty:1,nature:[]});render()}
 });
 document.addEventListener('input',function(e){
-  if(e.target.id==='dName'&&view.name==='dispose'){view.dName=e.target.value;var b=$('[data-act=doDispose]');if(b)b.disabled=!(view.photo&&view.order&&view.dName.trim())}
+  if(e.target.id==='dName'&&view.name==='dispose'){view.dName=e.target.value;var b=$('[data-act=doDispose]');if(b)b.disabled=!(view.order&&view.dName.trim())}
 });
 document.addEventListener('change',function(e){
   var t=e.target;
